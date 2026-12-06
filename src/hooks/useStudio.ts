@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react'
-import { studioSamples } from '../data/studioSamples'
 import { KEYS, readStore, writeStore } from '../lib/storage'
 import type { StudioGame } from '../types/game'
 
@@ -7,7 +6,13 @@ export type StudioDraft = Omit<StudioGame, 'id' | 'updated'> & { id?: string; up
 
 /** "Benim Stüdyom" oyunlarını localStorage'da kalıcı tutan CRUD hook'u */
 export function useStudio() {
-  const [games, setGames] = useState<StudioGame[]>(() => readStore<StudioGame[]>(KEYS.studio, studioSamples))
+  // Eski sürümlerin eklediği örnek projeler (ornek-…) kullanıcının oyunu olmadığı için temizlenir
+  const [games, setGames] = useState<StudioGame[]>(() => {
+    const stored = readStore<StudioGame[]>(KEYS.studio, [])
+    const own = stored.filter((g) => !g.id.startsWith('ornek-'))
+    if (own.length !== stored.length) writeStore(KEYS.studio, own)
+    return own
+  })
   const [saveFailed, setSaveFailed] = useState(false)
 
   const persist = useCallback((next: StudioGame[]) => {
@@ -39,7 +44,5 @@ export function useStudio() {
     [games, persist],
   )
 
-  const resetToSamples = useCallback(() => persist(studioSamples), [persist])
-
-  return { games, upsert, remove, restore, resetToSamples, saveFailed }
+  return { games, upsert, remove, restore, saveFailed }
 }

@@ -174,7 +174,7 @@ export function TrendChart({ points, recorded, live, accent = ['#06B6D4', '#8B5C
             ? recorded > 1
               ? `${recorded} gerçek ölçüm grafiğe işlendi; kalan saatler modelle tahmin edildi.`
               : 'Platform geçmiş veri sunmaz; sayfa açık kaldıkça ölçümler kaydedilir.'
-            : 'Örnek veri: model tabanlı tahmini eğri.'}
+            : 'Model tabanlı tahmini eğri; son nokta güncel oyuncu sayısı.'}
         </span>
       </div>
     </div>

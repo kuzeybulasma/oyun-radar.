@@ -10,9 +10,9 @@ kendi Roblox Studio oyunlarını sergileyebileceğin ve gözden kaçmış Roblox
 | Sekme | İçerik |
 | --- | --- |
 | **Tümü** | Stüdyo vitrini, platform kıyaslı özet Bento, karma izleme listesi (kart ya da yan yana kıyas), Hidden Gems önizlemesi |
-| **Roblox** / **Steam** | Platforma özel özet ve izleme listesi; arama da o platformla sınırlanır |
+| **Roblox** / **Steam** | Platforma özel özet, izleme listesi ve **Tüm oyunlar** kataloğu (5000+ oyun: arama, tür, beğeni filtresi, sıralama, sayfalama) |
 | **Benim Stüdyom** | Kendi oyunların: ekle, düzenle, sil (geri alınabilir), görsel yükle; stüdyonun 24 saatlik grafiği |
-| **Hidden Gems** | %90+ beğenili, ana akışta kaybolmuş Roblox oyunları; etiket filtreleri, neden oynanmalı rozetleri, “Roblox’ta Oyna” |
+| **Hidden Gems** | %90+ beğenili, ana akışta kaybolmuş Roblox oyunları (el seçkisi + katalogdan otomatik bulunanlar); etiket filtreleri, rozetler, “Roblox’ta Oyna” |
 
 Herhangi bir oyuna tıklayınca **detay analiz modalı** açılır (adres çubuğunda `#oyun-roblox-…`, `#oyun-steam-…` olarak paylaşılabilir):
 KPI kartları, 24 Saat / 7 Gün / 30 Gün alan grafiği, beğeni / inceleme dağılımı ve oyun künyesi.
@@ -36,10 +36,37 @@ npm start            # dist/ klasörünü sunar + /api proxy'si (PORT=8080)
 | Mod | Davranış |
 | --- | --- |
 | **Otomatik** (varsayılan) | Açılışta `/api/health` yoklanır. Proxy varsa canlı veri, yoksa uyarısız örnek veri. |
-| **Örnek** | Her zaman yerleşik örnek veri. Oyuncu sayıları 5 sn'de bir hafifçe dalgalanır. |
-| **Canlı** | Her zaman canlı API. Bir platform başarısız olursa sarı uyarı gösterilir, o platform örnek veriye düşer. |
+| **Kayıtlı** | Canlı istek yapılmaz: katalog varsa katalog verisi, yoksa yerleşik örnek veri. |
+| **Canlı** | Her zaman canlı API. Bir platform başarısız olursa sarı uyarı gösterilir, o platform kayıtlı veriye düşer. |
 
-GitHub Pages gibi yalnızca dosya sunan yerlerde proxy olmadığından uygulama otomatik olarak örnek veriyle çalışır.
+GitHub Pages gibi yalnızca dosya sunan yerlerde proxy olmadığından uygulama katalog (yoksa örnek) veriyle çalışır.
+
+## Katalog: 5000+ gerçek oyun
+
+`scripts/fetch-catalog.mjs` Roblox ve Steam'den platform başına en az 5000 gerçek oyunu indirip `public/data/` altına yazar
+(`roblox-catalog.json`, `steam-catalog.json`, `catalog-meta.json`). Uygulama açılışta bu dosyaları yükler; Roblox/Steam
+sekmelerindeki **Tüm oyunlar** listesi, arama ve Hidden Gems bu veriyle beslenir. Dosyalar yoksa uygulama örnek veriyle çalışır.
+
+| Platform | Kaynak | Alanlar |
+| --- | --- | --- |
+| Roblox | explore-api ve omni-search (keşif), games.roblox.com (ayrıntı + oylar), thumbnails.roblox.com (ikon) | anlık oyuncu, ziyaret, beğeni, favori, tür, ikon |
+| Steam | SteamSpy (oyun listesi, tür, inceleme), Steam Web API (anlık oyuncu) | anlık oyuncu, olumlu/olumsuz inceleme, fiyat, geliştirici |
+
+**Otomatik (önerilen):** `.github/workflows/katalog.yml` her gün 03:17 UTC'de ve elle (Actions → *Katalog ve site* →
+*Run workflow*) çalışır: katalogu indirir, `public/data`'yı main'e kaydeder, siteyi derleyip `gh-pages` dalına yayınlar.
+İlk çalıştırma ~20-30 dakika sürer (SteamSpy dakikada bir sayfaya izin verir; 5000+ Steam oyununun anlık oyuncu sayısı tek tek sorgulanır).
+
+**Elle:**
+
+```bash
+npm run catalog                              # iki platform, platform başına 5000+
+node scripts/fetch-catalog.mjs --roblox      # yalnızca Roblox
+node scripts/fetch-catalog.mjs --steam --no-ccu  # yalnızca Steam, anlık oyuncu yerine SteamSpy'ın dünkü zirvesi
+node scripts/fetch-catalog.mjs --target=8000 # daha büyük katalog
+```
+
+Yarıda kalırsa yeniden çalıştır: ara sonuçlar `scripts/.cache/` içinde tutulur. Katalog bir anlık görüntüdür; canlı moddaki
+izleme listesi gerçek zamanlı güncellenmeye devam eder.
 
 ## Proxy ve uç noktalar
 
@@ -61,7 +88,7 @@ Tarayıcı Roblox ve Steam API'lerine CORS nedeniyle doğrudan erişemez; tüm i
 
 ## Benim Stüdyom
 
-- Oyunlar `localStorage` içinde (`oyunradar:studyo`) saklanır; ilk açılışta 2 örnek proje gelir.
+- Oyunlar `localStorage` içinde (`oyunradar:studyo`) saklanır. Vitrin boş başlar; yalnızca kullanıcının eklediği oyunları gösterir.
 - Küçük resim dosya olarak yüklenirse 256×256 karaya kırpılıp küçültülür (WebP), ya da bir https adresi verilebilir.
 - Place ya da Universe ID girilmişse canlı modda oyuncu, ziyaret ve beğeni sayıları Roblox'tan güncellenir;
   elle girilen sayılar yedek olarak kalır.
@@ -77,9 +104,8 @@ grafikte modelin üzerine yazılır.
 - `src/data/robloxGames.ts`: 12 popüler Roblox oyunu
 - `src/data/steamGames.ts`: 12 popüler Steam oyunu (App ID'ler gerçek)
 - `src/data/hiddenGems.ts`: 10 Roblox cevheri (Place ID'ler gerçek oyunlara gider)
-- `src/data/studioSamples.ts`: 2 örnek geliştirici projesi
 
-Tüm oyuncu, ziyaret ve inceleme sayıları gerçekçi büyüklüklerde örnek değerlerdir.
+Katalog yokken gösterilen oyuncu, ziyaret ve inceleme sayıları gerçekçi büyüklüklerde örnek değerlerdir.
 
 ## Yeni platform eklemek
 
@@ -95,11 +121,14 @@ src/
   types/game.ts               Ortak tipler: Game, HiddenGem, StudioGame, GameProvider
   data/                       Örnek veriler + sentetik geçmiş üretici (history.ts)
   services/multiPlatformApi.ts Roblox & Steam sağlayıcıları, proxy algılama, yükleyiciler, hesaplamalar
+  services/catalog.ts         public/data katalog dosyalarını yükler
   hooks/                      useDashboard, useStudio (CRUD), useGameSearch
   lib/                        format, platform (renk/etiket), storage (localStorage)
   components/
     ui/                       SpotlightCard, AnimatedNumber, LiveDot, Skeleton, GameCover, PlatformBadge, Modal
     OverviewBento, Watchlist, GameCard, HiddenGems, StudioShowcase, StudioGameModal,
-    DetailModal, TrendChart, SearchBar, AddGameModal, Sparkline
+    DetailModal, TrendChart, SearchBar, AddGameModal, Sparkline, CatalogBrowser
+scripts/fetch-catalog.mjs     5000+ oyunluk katalog indirici (bağımlılıksız, Node 18+)
+public/data/                  Katalog dosyaları (script/iş akışı üretir)
 server/proxy.mjs              Üretim sunucusu + API proxy
 ```

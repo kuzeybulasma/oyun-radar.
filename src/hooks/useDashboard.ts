@@ -3,11 +3,14 @@ import { KEYS, readStore, writeStore } from '../lib/storage'
 import {
   change24h,
   detectProxy,
+  getCatalogStatus,
   getHistory,
+  initCatalog,
   loadGames,
   loadGems,
   loadStudio,
   tickMockPlayers,
+  type CatalogStatus,
   type DataMode,
 } from '../services/multiPlatformApi'
 import type { Game, HistoryPoint, StudioGame } from '../types/game'
@@ -59,11 +62,18 @@ export function useDashboard(studioList: StudioGame[]) {
   const [proxy, setProxy] = useState<boolean | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [updatedAt, setUpdatedAt] = useState(Date.now())
+  const [catalog, setCatalog] = useState<CatalogStatus>(getCatalogStatus)
+  /** Katalog yüklendiğinde artar; yükleyicileri yeniden tetikler */
+  const [catalogVersion, setCatalogVersion] = useState(0)
   const reqId = useRef(0)
   const hasData = useRef(false)
 
   useEffect(() => {
     void detectProxy().then(setProxy)
+    void initCatalog().then((status) => {
+      setCatalog(status)
+      if (status.counts.roblox + status.counts.steam > 0) setCatalogVersion((v) => v + 1)
+    })
   }, [])
 
   const refresh = useCallback(
@@ -79,7 +89,9 @@ export function useDashboard(studioList: StudioGame[]) {
       setLoading(false)
       hasData.current = true
     },
-    [watchIds, mode],
+    // catalogVersion: katalog geldiğinde listeyi gerçek verilerle yenile
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [watchIds, mode, catalogVersion],
   )
 
   useEffect(() => {
@@ -94,7 +106,8 @@ export function useDashboard(studioList: StudioGame[]) {
       setGems(res.data)
       setGemsLoading(false)
     },
-    [mode],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, catalogVersion],
   )
   useEffect(() => {
     void refreshGems(false)
@@ -166,5 +179,7 @@ export function useDashboard(studioList: StudioGame[]) {
     follow,
     unfollow,
     refresh,
+    catalog,
+    catalogVersion,
   }
 }

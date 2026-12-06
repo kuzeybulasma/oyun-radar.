@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "start": "node server/proxy.mjs"
+    "start": "node server/proxy.mjs",
+    "catalog": "node scripts/fetch-catalog.mjs"
   },
   "dependencies": {
     "framer-motion": "^15.0.1",

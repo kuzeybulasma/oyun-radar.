@@ -3,10 +3,12 @@ import { hiddenGems } from '../data/hiddenGems'
 import { robloxGames } from '../data/robloxGames'
 import { steamGames, steamHeader } from '../data/steamGames'
 import { KEYS, readStore, writeStore } from '../lib/storage'
+import { loadCatalogFiles, type CatalogMeta } from './catalog'
 import type {
   CoverTheme,
   Game,
   GameProvider,
+  GemTag,
   HiddenGem,
   HistoryPoint,
   PlatformId,
@@ -429,13 +431,17 @@ export function studioToGame(s: StudioGame): Game {
   }
 }
 
-/** Örnek modda oyuncu sayıları birkaç saniyede bir hafifçe dalgalanır */
+/** Örnek ve katalog verisi tek bir bellek içi depoda tutulur; örnek modda sayılar hafifçe dalgalanır */
 const mockState = new Map<string, Game>(
   [...robloxGames, ...steamGames, ...hiddenGems.map(gemToGame)].map((g) => [g.id, { ...g }]),
 )
+/** Arama için önceden normalleştirilmiş metinler */
+const searchText = new Map<string, string>()
 
 export function tickMockPlayers() {
   for (const g of mockState.values()) {
+    // Katalogdaki gerçek ölçümler oynatılmaz; yalnızca yerleşik örnek veriler dalgalanır
+    if (g.source !== 'mock') continue
     g.playing = Math.max(0, Math.round(g.playing * (1 + (Math.random() - 0.48) * 0.012)))
     if (g.platform === 'roblox') g.reach += Math.round(g.playing * 0.0009)
   }
@@ -445,8 +451,17 @@ function normalize(s: string) {
   return s
     .toLocaleLowerCase('tr')
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9 ]/g, '')
+}
+
+function textOf(g: Game) {
+  let t = searchText.get(g.id)
+  if (t === undefined) {
+    t = `${normalize(g.name)} ${normalize(g.creator)}`
+    searchText.set(g.id, t)
+  }
+  return t
 }
 
 function toSuggestion(g: Game): SearchSuggestion {
@@ -460,6 +475,82 @@ function toSuggestion(g: Game): SearchSuggestion {
     iconUrl: g.iconUrl,
     cover: g.cover,
   }
+}
+
+/* ---------- İndirilmiş katalog ---------- */
+
+let catalogMeta: CatalogMeta = {}
+let catalogCount: Record<PlatformId, number> = { roblox: 0, steam: 0 }
+
+export interface CatalogStatus {
+  meta: CatalogMeta
+  counts: Record<PlatformId, number>
+}
+
+/** public/data altındaki katalog dosyalarını yükler; yoksa yerleşik örnek veriyle devam edilir */
+export async function initCatalog(): Promise<CatalogStatus> {
+  const { meta, games } = await loadCatalogFiles()
+  if (games.length) {
+    catalogMeta = meta
+    catalogCount = { roblox: 0, steam: 0 }
+    for (const g of games) {
+      // Yerleşik seçkinin açıklama ve kapağı korunur, sayılar katalogdan gelir
+      const prev = mockState.get(g.id)
+      mockState.set(g.id, prev && prev.source === 'mock' ? { ...g, description: prev.description || g.description, cover: prev.cover, trendHint: prev.trendHint } : g)
+      searchText.delete(g.id)
+      catalogCount[g.platform]++
+    }
+    deriveGems()
+  }
+  return getCatalogStatus()
+}
+
+export function getCatalogStatus(): CatalogStatus {
+  return { meta: catalogMeta, counts: { ...catalogCount } }
+}
+
+/* ---------- Hidden Gems meta verisi (seçki + katalogdan türetilen) ---------- */
+
+export interface GemInfo {
+  tags: GemTag[]
+  badges: string[]
+  curated: boolean
+}
+
+export const gemMeta = new Map<string, GemInfo>(hiddenGems.map((g) => [`roblox:p${g.placeId}`, { tags: g.tags, badges: g.badges, curated: true }]))
+let derivedGemIds: string[] = []
+
+function inferGem(g: Game): GemInfo {
+  const ratio = likeRatio(g)
+  const tags = new Set<GemTag>()
+  if (/parkur|parti|spor|yarış/i.test(g.genre)) tags.add('Kısa Oturumluk')
+  if (/simülasyon|sosyal|rol yapma/i.test(g.genre)) tags.add('3D Simülasyon')
+  if (/aksiyon|macera|nişancı|korku|hayatta/i.test(g.genre)) tags.add('Aksiyon / Macera')
+  const age = g.created ? (Date.now() - new Date(g.created).getTime()) / (365 * 86_400_000) : 0
+  if (age >= 5 && ratio >= 92) tags.add('Gizli Kalmış Efsane')
+  if (ratio >= 93 || !tags.size) tags.add('Oynanış Odaklı')
+  const badges: string[] = []
+  if (ratio >= 95) badges.push('Çok Sevilen')
+  if (g.updated && Date.now() - new Date(g.updated).getTime() < 14 * 86_400_000) badges.push('Yeni Güncellendi')
+  if (g.reach && (g.favorites ?? 0) / g.reach > 0.008) badges.push('Sadık Topluluk')
+  if (g.playing < 500) badges.push('Keşfedilmemiş')
+  if (/parkur/i.test(g.genre) && badges.length < 2) badges.push('Hızlı Aksiyon')
+  if (!badges.length) badges.push('Yüksek Beğeni')
+  return { tags: [...tags], badges: badges.slice(0, 2), curated: false }
+}
+
+/** Katalogdan otomatik cevher seçimi: %90+ beğeni, yeterli oy, henüz kalabalıklaşmamış */
+function deriveGems() {
+  const picks = [...mockState.values()]
+    .filter((g) => g.platform === 'roblox' && g.source === 'catalog' && !gemMeta.get(g.id)?.curated)
+    .filter((g) => {
+      const votes = g.upVotes + g.downVotes
+      return likeRatio(g) >= 90 && votes >= 300 && g.playing >= 30 && g.playing <= 20_000
+    })
+    .sort((a, b) => likeRatio(b) * Math.log10(b.upVotes + b.downVotes) - likeRatio(a) * Math.log10(a.upVotes + a.downVotes))
+    .slice(0, 60)
+  derivedGemIds = picks.map((g) => g.id)
+  for (const g of picks) gemMeta.set(g.id, inferGem(g))
 }
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -476,8 +567,7 @@ export async function mockSearch(query: string, platform?: PlatformId): Promise<
     .filter((g) => !platform || g.platform === platform)
     .filter(
       (g) =>
-        normalize(g.name).includes(q) ||
-        normalize(g.creator).includes(q) ||
+        textOf(g).includes(q) ||
         (g.externalId > 0 && String(g.externalId).startsWith(q)) ||
         (g.placeId !== undefined && String(g.placeId).startsWith(q)),
     )
@@ -486,9 +576,18 @@ export async function mockSearch(query: string, platform?: PlatformId): Promise<
     .map(toSuggestion)
 }
 
-/** Takip önerileri için tüm örnek oyunlar */
+/** Takip önerileri ve katalog tarayıcısı için tüm oyunlar (seçki kimlikleri hariç) */
 export function catalog(platform?: PlatformId) {
-  return [...mockState.values()].filter((g) => !platform || g.platform === platform).sort((a, b) => b.playing - a.playing)
+  return [...mockState.values()]
+    .filter((g) => (!platform || g.platform === platform) && !g.id.startsWith('roblox:p'))
+    .sort((a, b) => b.playing - a.playing)
+}
+
+/** Katalog tarayıcısı için hafif arama: önceden normalleştirilmiş metinde arar */
+export function matchesQuery(g: Game, query: string) {
+  const q = normalize(query)
+  if (!q) return true
+  return textOf(g).includes(q) || String(g.externalId).startsWith(q) || (g.placeId !== undefined && String(g.placeId).startsWith(q))
 }
 
 /* ====================================================================== */
@@ -586,15 +685,17 @@ export async function searchGames(query: string, mode: DataMode, platform?: Plat
   }
 }
 
-/** Hidden Gems: örnek seçkiyi canlı modda Roblox'tan günceller */
+/** Hidden Gems: el seçkisi + katalogdan türetilenler; canlı modda seçki Roblox'tan güncellenir */
 export async function loadGems(mode: DataMode): Promise<LoadResult<Game[]>> {
-  const base = hiddenGems.map((g) => mockState.get(`roblox:p${g.placeId}`) ?? gemToGame(g))
+  const curated = hiddenGems.map((g) => mockState.get(`roblox:p${g.placeId}`) ?? gemToGame(g))
+  const derived = derivedGemIds.map((id) => mockState.get(id)).filter((g): g is Game => Boolean(g))
+  const base = [...curated, ...derived]
   if (!(await wantsLive(mode))) {
     await delay(500)
     return { data: base.map((g) => ({ ...g })), live: false }
   }
   try {
-    const live = await robloxProvider.getGames(base.map((g) => g.id))
+    const live = await robloxProvider.getGames(curated.map((g) => g.id))
     const map = new Map(live.map((g) => [g.id, g]))
     // Seçkiye ait açıklama ve kapak korunur, sayılar canlıdan gelir
     return {

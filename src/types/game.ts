@@ -1,8 +1,8 @@
 /** Desteklenen platformlar. Yeni platform: buraya ekle, services/multiPlatformApi.ts içinde sağlayıcısını yaz. */
 export type PlatformId = 'roblox' | 'steam'
 
-/** mock: örnek set · live: canlı API · studio: kullanıcının kendi stüdyo oyunu */
-export type DataSource = 'mock' | 'live' | 'studio'
+/** mock: yerleşik örnek set · catalog: indirilmiş gerçek veri anlık görüntüsü · live: canlı API · studio: kullanıcının kendi oyunu */
+export type DataSource = 'mock' | 'catalog' | 'live' | 'studio'
 
 export type CoverTheme =
   | 'garden'

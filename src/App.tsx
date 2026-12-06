@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, Crown, Gem, LayoutGrid, Plus, Radar, RefreshCw, Undo2, Wifi, WifiOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AddGameModal } from './components/AddGameModal'
+import { CatalogBrowser } from './components/CatalogBrowser'
 import { DetailModal } from './components/DetailModal'
 import { HiddenGems } from './components/HiddenGems'
 import { OverviewBento } from './components/OverviewBento'
@@ -12,7 +13,7 @@ import { Watchlist } from './components/Watchlist'
 import { PlatformIcon } from './components/ui/PlatformBadge'
 import { useDashboard, withStats, type GameWithStats } from './hooks/useDashboard'
 import { useStudio } from './hooks/useStudio'
-import { cn, fmtHour } from './lib/format'
+import { cn, fmtFull, fmtHour } from './lib/format'
 import { PLATFORM, hashToId, idToHash } from './lib/platform'
 import { KEYS, readStore, writeStore } from './lib/storage'
 import { loadGames, type DataMode } from './services/multiPlatformApi'
@@ -162,7 +163,15 @@ export default function App() {
       </header>
 
       <main className="relative mx-auto max-w-7xl px-4 pb-24 sm:px-6">
-        <StatusBar mode={dash.mode} live={dash.live} proxy={dash.proxy} error={dash.error} updatedAt={dash.updatedAt} onRetry={() => void dash.refresh(true)} />
+        <StatusBar
+          mode={dash.mode}
+          live={dash.live}
+          proxy={dash.proxy}
+          error={dash.error}
+          updatedAt={dash.updatedAt}
+          catalogCounts={dash.catalog.counts}
+          onRetry={() => void dash.refresh(true)}
+        />
 
         {/* Üst kontrol merkezi */}
         <section className="pt-8 sm:pt-12">
@@ -241,6 +250,7 @@ export default function App() {
                 <PlatformIntro platform={tab} count={scopedGames.length} />
                 <OverviewBento games={scopedGames} loading={dash.loading} scope={tab} onOpen={(g) => openGame(g.id)} />
                 <Watchlist games={scopedGames} loading={dash.loading} scope={tab} onOpen={(g) => openGame(g.id)} onRemove={dash.unfollow} onAdd={() => setAddOpen(true)} />
+                <CatalogBrowser platform={tab} status={dash.catalog} version={dash.catalogVersion} watchIds={dash.watchIds} onOpen={openGame} onFollow={dash.follow} />
               </>
             )}
 
@@ -251,8 +261,8 @@ export default function App() {
         </AnimatePresence>
 
         <footer className="mt-20 border-t border-white/5 pt-6 text-xs leading-relaxed text-zinc-500">
-          Örnek veri modundaki sayılar gerçekçi büyüklüklerde hazırlanmış örnek değerlerdir. Canlı modda veriler herkese açık Roblox ve Steam API’lerinden proxy
-          üzerinden çekilir. Stüdyo oyunların yalnızca bu tarayıcıda saklanır. OyunRadar; Roblox Corporation ya da Valve Corporation ile bağlantılı değildir.
+          Katalog verisi, Roblox ve Steam’den indirilmiş bir anlık görüntüdür; katalog yoksa gösterilen sayılar örnek değerlerdir. Canlı modda veriler herkese
+          açık Roblox ve Steam API’lerinden proxy üzerinden çekilir. Stüdyo oyunların yalnızca bu tarayıcıda saklanır. OyunRadar; Roblox Corporation ya da Valve Corporation ile bağlantılı değildir.
         </footer>
       </main>
 
@@ -342,8 +352,8 @@ function PlatformIntro({ platform, count }: { platform: 'roblox' | 'steam'; coun
 
 function ModeToggle({ mode, onChange }: { mode: DataMode; onChange: (m: DataMode) => void }) {
   const opts: { key: DataMode; label: string; short: string; title: string }[] = [
-    { key: 'oto', label: 'Otomatik', short: 'Oto', title: 'Proxy varsa canlı, yoksa örnek veri' },
-    { key: 'ornek', label: 'Örnek', short: 'Örnek', title: 'Her zaman örnek veri' },
+    { key: 'oto', label: 'Otomatik', short: 'Oto', title: 'Proxy varsa canlı, yoksa kayıtlı veri' },
+    { key: 'ornek', label: 'Kayıtlı', short: 'Kayıtlı', title: 'Canlı istek yapmadan katalog ya da örnek veri' },
     { key: 'canli', label: 'Canlı', short: 'Canlı', title: 'Her zaman canlı API (başarısızsa uyarı)' },
   ]
   return (
@@ -366,8 +376,28 @@ function ModeToggle({ mode, onChange }: { mode: DataMode; onChange: (m: DataMode
   )
 }
 
-function StatusBar({ mode, live, proxy, error, updatedAt, onRetry }: { mode: DataMode; live: boolean; proxy: boolean | null; error?: string; updatedAt: number; onRetry: () => void }) {
+function StatusBar({
+  mode,
+  live,
+  proxy,
+  error,
+  updatedAt,
+  catalogCounts,
+  onRetry,
+}: {
+  mode: DataMode
+  live: boolean
+  proxy: boolean | null
+  error?: string
+  updatedAt: number
+  catalogCounts: Record<'roblox' | 'steam', number>
+  onRetry: () => void
+}) {
   const failed = mode === 'canli' && Boolean(error)
+  const hasCatalog = catalogCounts.roblox + catalogCounts.steam > 0
+  const offlineLabel = hasCatalog
+    ? `Katalog verisi (${fmtFull(catalogCounts.roblox)} Roblox · ${fmtFull(catalogCounts.steam)} Steam oyunu)`
+    : 'Örnek veri'
   return (
     <AnimatePresence initial={false} mode="wait">
       {failed ? (
@@ -385,8 +415,8 @@ function StatusBar({ mode, live, proxy, error, updatedAt, onRetry }: { mode: Dat
       ) : (
         <motion.p key="ok" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-4 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
           {live ? <Wifi className="size-3.5 text-emerald-400" /> : <WifiOff className="size-3.5" />}
-          {live ? 'Canlı veri' : 'Örnek veri'} · son güncelleme {fmtHour(updatedAt)}
-          {mode === 'oto' && proxy === false && <span className="text-zinc-600">· proxy bulunamadı, örnek veriyle çalışılıyor</span>}
+          {live ? 'Canlı veri' : offlineLabel} · son güncelleme {fmtHour(updatedAt)}
+          {mode === 'oto' && proxy === false && <span className="text-zinc-600">· proxy bulunamadı, kayıtlı veriyle çalışılıyor</span>}
         </motion.p>
       )}
     </AnimatePresence>

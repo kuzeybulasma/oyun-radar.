@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Katalog indirici ara önbelleği
+scripts/.cache

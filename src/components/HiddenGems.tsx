@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, Gem, Play, Plus, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { GEM_TAGS, hiddenGems } from '../data/hiddenGems'
+import { GEM_TAGS } from '../data/hiddenGems'
 import type { GameWithStats } from '../hooks/useDashboard'
 import { cn, fmtCompact, fmtRatio } from '../lib/format'
-import { likeRatio } from '../services/multiPlatformApi'
+import { gemMeta, likeRatio } from '../services/multiPlatformApi'
 import type { GemTag } from '../types/game'
 import { cardVariants } from './GameCard'
 import { AnimatedNumber } from './ui/AnimatedNumber'
@@ -29,15 +29,18 @@ interface Props {
 
 export function HiddenGems({ gems, loading, watchIds, onOpen, onFollow, limit, onSeeAll }: Props) {
   const [filter, setFilter] = useState<Filter>('Tümü')
-  const meta = useMemo(() => new Map(hiddenGems.map((g) => [`roblox:p${g.placeId}`, g])), [])
+  const [visible, setVisible] = useState(12)
+  const meta = gemMeta
 
   const list = useMemo(() => {
     const filtered = gems
       .filter((g) => likeRatio(g) >= 90 || meta.get(g.id))
       .filter((g) => filter === 'Tümü' || meta.get(g.id)?.tags.includes(filter))
-      .sort((a, b) => likeRatio(b) - likeRatio(a))
-    return limit ? filtered.slice(0, limit) : filtered
-  }, [gems, filter, meta, limit])
+      // El seçkisi önce, sonra beğeniye göre
+      .sort((a, b) => Number(Boolean(meta.get(b.id)?.curated)) - Number(Boolean(meta.get(a.id)?.curated)) || likeRatio(b) - likeRatio(a))
+    return filtered
+  }, [gems, filter, meta])
+  const shown = list.slice(0, limit ?? visible)
 
   return (
     <section aria-labelledby="gems-title">
@@ -49,7 +52,10 @@ export function HiddenGems({ gems, loading, watchIds, onOpen, onFollow, limit, o
           <h2 id="gems-title" className="mt-1 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Hidden Gems
           </h2>
-          <p className="mt-1 max-w-xl text-sm text-zinc-400">%90 üzeri beğeni alan ama ana akışta kaybolmuş, milyonlara ulaşmamış oyunlar.</p>
+          <p className="mt-1 max-w-xl text-sm text-zinc-400">
+            %90 üzeri beğeni alan ama ana akışta kaybolmuş, milyonlara ulaşmamış oyunlar.
+            {!loading && <span className="text-zinc-500"> · {list.length} cevher</span>}
+          </p>
         </div>
         {onSeeAll && (
           <button onClick={onSeeAll} className="h-11 self-start whitespace-nowrap rounded-xl border border-white/10 px-4 text-sm text-zinc-200 hover:border-fuchsia-400/50 hover:bg-fuchsia-500/10 sm:self-auto">
@@ -65,7 +71,10 @@ export function HiddenGems({ gems, loading, watchIds, onOpen, onFollow, limit, o
               key={f}
               role="tab"
               aria-selected={filter === f}
-              onClick={() => setFilter(f)}
+              onClick={() => {
+                setFilter(f)
+                setVisible(12)
+              }}
               className={cn(
                 'relative h-10 whitespace-nowrap rounded-full border px-4 text-sm transition-colors',
                 filter === f ? 'border-transparent text-white' : 'border-white/10 text-zinc-400 hover:border-white/20 hover:text-zinc-200',
@@ -102,7 +111,7 @@ export function HiddenGems({ gems, loading, watchIds, onOpen, onFollow, limit, o
             variants={{ show: { transition: { staggerChildren: 0.06 } } }}
           >
             <AnimatePresence mode="popLayout">
-              {list.map((g) => {
+              {shown.map((g) => {
                 const m = meta.get(g.id)
                 const ratio = likeRatio(g)
                 const followed = watchIds.includes(g.id)
@@ -180,6 +189,16 @@ export function HiddenGems({ gems, loading, watchIds, onOpen, onFollow, limit, o
               })}
             </AnimatePresence>
           </motion.div>
+        )}
+        {!loading && !limit && list.length > shown.length && (
+          <div className="mt-6 flex justify-center">
+            <button
+              onClick={() => setVisible((v) => v + 12)}
+              className="h-11 rounded-xl border border-white/10 px-5 text-sm text-zinc-200 hover:border-fuchsia-400/50 hover:bg-fuchsia-500/10"
+            >
+              Daha fazla göster ({list.length - shown.length} cevher daha)
+            </button>
+          </div>
         )}
       </div>
     </section>
