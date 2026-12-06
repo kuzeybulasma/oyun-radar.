@@ -3,24 +3,27 @@ import { Check, Plus, Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useGameSearch } from '../hooks/useGameSearch'
 import { cn, fmtCompact } from '../lib/format'
-import type { DataMode } from '../services/gameApi'
-import type { SearchSuggestion } from '../types/game'
+import type { DataMode } from '../services/multiPlatformApi'
+import type { PlatformId, SearchSuggestion } from '../types/game'
+import { PlatformBadge } from './ui/PlatformBadge'
 import { GameCover } from './ui/GameCover'
 import { LiveDot } from './ui/LiveDot'
 import { Skeleton } from './ui/Skeleton'
 
 interface Props {
   mode: DataMode
-  watchIds: number[]
+  watchIds: string[]
+  /** Yalnızca bir platformda ara */
+  platform?: PlatformId
   onOpen: (s: SearchSuggestion) => void
-  onFollow: (universeId: number) => void
+  onFollow: (id: string) => void
 }
 
-export function SearchBar({ mode, watchIds, onOpen, onFollow }: Props) {
+export function SearchBar({ mode, watchIds, platform, onOpen, onFollow }: Props) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const { results, loading, fellBack } = useGameSearch(query, mode)
+  const { results, loading, partial } = useGameSearch(query, mode, platform)
   const listId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
@@ -93,7 +96,13 @@ export function SearchBar({ mode, watchIds, onOpen, onFollow }: Props) {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Oyun adı, Universe ID veya Place ID ile ara…"
+          placeholder={
+            platform === 'steam'
+              ? 'Steam oyun adı ya da App ID ile ara…'
+              : platform === 'roblox'
+                ? 'Oyun adı, Universe ID ya da Place ID ile ara…'
+                : 'Oyun adı, Roblox Universe/Place ID ya da Steam App ID…'
+          }
           className="h-full min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-zinc-500 focus:outline-none focus-visible:outline-none"
           role="combobox"
           aria-expanded={showPanel}
@@ -125,9 +134,9 @@ export function SearchBar({ mode, watchIds, onOpen, onFollow }: Props) {
             transition={{ duration: 0.18 }}
             className="absolute inset-x-0 top-[calc(100%+8px)] z-40 overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 shadow-2xl shadow-black/60 backdrop-blur-xl"
           >
-            {fellBack && (
+            {partial && (
               <p className="border-b border-white/5 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
-                Canlı aramaya ulaşılamadı, örnek veride aranıyor.
+                Bazı platformlarda canlı aramaya ulaşılamadı; o platformlar için örnek veride aranıyor.
               </p>
             )}
             <ul id={listId} role="listbox" className="max-h-[min(420px,60vh)] overflow-y-auto p-2">
@@ -144,14 +153,14 @@ export function SearchBar({ mode, watchIds, onOpen, onFollow }: Props) {
                 ))}
               {!loading && results.length === 0 && (
                 <li className="px-4 py-6 text-center text-sm text-zinc-400">
-                  “{query}” için sonuç bulunamadı. Bir Universe ID ya da Place ID deneyin.
+                  “{query}” için sonuç bulunamadı. Bir Roblox Place/Universe ID ya da Steam App ID deneyin.
                 </li>
               )}
               {results.map((s, i) => {
-                const followed = watchIds.includes(s.universeId)
+                const followed = watchIds.includes(s.id)
                 return (
                   <li
-                    key={s.universeId}
+                    key={s.id}
                     role="option"
                     aria-selected={i === active}
                     onMouseEnter={() => setActive(i)}
@@ -164,18 +173,23 @@ export function SearchBar({ mode, watchIds, onOpen, onFollow }: Props) {
                     <GameCover cover={s.cover} name={s.name} iconUrl={s.iconUrl} className="size-11 rounded-xl" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium text-white">{s.name}</p>
-                      <p className="truncate text-xs text-zinc-400">
-                        {s.creator} · ID {s.universeId}
+                      <p className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
+                        <PlatformBadge platform={s.platform} className="py-0 text-[10px]" />
+                        <span className="truncate">
+                          {s.creator} · ID {s.externalId}
+                        </span>
                       </p>
                     </div>
-                    <span className="hidden items-center gap-1.5 whitespace-nowrap text-sm text-emerald-300 sm:flex">
-                      <LiveDot className="scale-75" />
-                      {fmtCompact(s.playing)}
-                    </span>
+                    {s.playing !== undefined && (
+                      <span className="hidden items-center gap-1.5 whitespace-nowrap text-sm text-emerald-300 sm:flex">
+                        <LiveDot className="scale-75" />
+                        {fmtCompact(s.playing)}
+                      </span>
+                    )}
                     <button
                       onClick={(e) => {
                         e.stopPropagation()
-                        if (!followed) onFollow(s.universeId)
+                        if (!followed) onFollow(s.id)
                       }}
                       className={cn(
                         'grid size-11 shrink-0 place-items-center rounded-xl border transition-colors',

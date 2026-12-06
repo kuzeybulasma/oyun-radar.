@@ -27,9 +27,12 @@ interface Props {
   points: HistoryPoint[]
   recorded: number
   live: boolean
+  /** Platform renk çifti [birincil, ikincil] */
+  accent?: [string, string]
 }
 
-export function TrendChart({ points, recorded, live }: Props) {
+export function TrendChart({ points, recorded, live, accent = ['#06B6D4', '#8B5CF6'] }: Props) {
+  const [c1, c2] = accent
   const [range, setRange] = useState<RangeKey>('24s')
   const cfg = ranges.find((r) => r.key === range) ?? ranges[0]
 
@@ -76,7 +79,8 @@ export function TrendChart({ points, recorded, live }: Props) {
               {range === r.key && (
                 <motion.span
                   layoutId="range-pill"
-                  className="absolute inset-0 rounded-xl bg-violet-600/80 shadow-[0_0_20px_-4px_rgba(139,92,246,0.9)]"
+                  className="absolute inset-0 rounded-xl"
+                  style={{ background: `linear-gradient(90deg, ${c1}cc, ${c2}cc)`, boxShadow: `0 0 20px -4px ${c1}` }}
                   transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                 />
               )}
@@ -100,13 +104,13 @@ export function TrendChart({ points, recorded, live }: Props) {
               <AreaChart data={data} margin={{ top: 10, right: 6, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.5} />
-                    <stop offset="60%" stopColor="#06B6D4" stopOpacity={0.12} />
-                    <stop offset="100%" stopColor="#06B6D4" stopOpacity={0} />
+                    <stop offset="0%" stopColor={c1} stopOpacity={0.5} />
+                    <stop offset="60%" stopColor={c2} stopOpacity={0.12} />
+                    <stop offset="100%" stopColor={c2} stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="trend-stroke" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stopColor="#06B6D4" />
-                    <stop offset="100%" stopColor="#8B5CF6" />
+                    <stop offset="0%" stopColor={c2} />
+                    <stop offset="100%" stopColor={c1} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.06)" />
@@ -131,7 +135,7 @@ export function TrendChart({ points, recorded, live }: Props) {
                 />
                 <ReferenceLine y={max} stroke="#10B981" strokeDasharray="4 6" strokeOpacity={0.6} />
                 <Tooltip
-                  cursor={{ stroke: 'rgba(139,92,246,0.6)', strokeWidth: 1 }}
+                  cursor={{ stroke: c1, strokeOpacity: 0.6, strokeWidth: 1 }}
                   content={({ active, payload }) =>
                     active && payload?.[0] ? (
                       <div className="rounded-xl border border-white/10 bg-zinc-950/95 px-3 py-2 text-xs shadow-xl backdrop-blur">
@@ -150,7 +154,7 @@ export function TrendChart({ points, recorded, live }: Props) {
                   strokeWidth={2.5}
                   fill="url(#trend-fill)"
                   animationDuration={900}
-                  activeDot={{ r: 5, fill: '#fff', stroke: '#8B5CF6', strokeWidth: 3 }}
+                  activeDot={{ r: 5, fill: '#fff', stroke: c1, strokeWidth: 3 }}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -169,7 +173,7 @@ export function TrendChart({ points, recorded, live }: Props) {
           {live
             ? recorded > 1
               ? `${recorded} gerçek ölçüm grafiğe işlendi; kalan saatler modelle tahmin edildi.`
-              : 'Roblox geçmiş veri sunmaz; sayfa açık kaldıkça ölçümler kaydedilir.'
+              : 'Platform geçmiş veri sunmaz; sayfa açık kaldıkça ölçümler kaydedilir.'
             : 'Örnek veri: model tabanlı tahmini eğri.'}
         </span>
       </div>

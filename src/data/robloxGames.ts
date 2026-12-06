@@ -1,16 +1,16 @@
-import type { CoverTheme, Game, Genre, HistoryPoint } from '../types/game'
+import type { CoverTheme, Game } from '../types/game'
 
 /**
  * Popüler Roblox oyunları için örnek veri seti.
  * Sayılar gerçekçi büyüklüklerde seçilmiş örnek değerlerdir; canlı veri değildir.
- * Canlı mod açıldığında aynı universeId'ler Roblox API'sinden yeniden çekilir.
+ * Canlı modda aynı universeId'ler Roblox API'sinden yeniden çekilir.
  */
 interface Seed {
   universeId: number
   rootPlaceId: number
   name: string
   creator: string
-  genre: Genre
+  genre: string
   cover: CoverTheme
   description: string
   playing: number
@@ -21,7 +21,6 @@ interface Seed {
   maxPlayers: number
   created: string
   updated: string
-  /** Son 30 gündeki genel eğilim (-0.4 … +0.6) */
   trend: number
 }
 
@@ -244,18 +243,18 @@ const seeds: Seed[] = [
   },
 ]
 
-export const mockGames: Game[] = seeds.map((s) => ({
-  id: `roblox-${s.universeId}`,
+export const robloxGames: Game[] = seeds.map((s) => ({
+  id: `roblox:${s.universeId}`,
   platform: 'roblox',
-  universeId: s.universeId,
-  rootPlaceId: s.rootPlaceId,
+  externalId: s.universeId,
+  placeId: s.rootPlaceId,
   name: s.name,
   creator: s.creator,
   creatorVerified: true,
   genre: s.genre,
   description: s.description,
   playing: s.playing,
-  visits: s.visits,
+  reach: s.visits,
   favorites: s.favorites,
   upVotes: Math.round(s.votes * s.likeRatio),
   downVotes: Math.round(s.votes * (1 - s.likeRatio)),
@@ -264,56 +263,6 @@ export const mockGames: Game[] = seeds.map((s) => ({
   updated: s.updated,
   cover: s.cover,
   source: 'mock',
+  trendHint: s.trend,
+  url: `https://www.roblox.com/games/${s.rootPlaceId}`,
 }))
-
-const trendByUniverse = new Map(seeds.map((s) => [s.universeId, s.trend]))
-
-export const DEFAULT_WATCHLIST = [7436755782, 994732206, 1686885941, 7326934954, 5203828273, 2440500124]
-
-/** Tekrar üretilebilir sözde rastgele sayı üreteci (mulberry32). */
-function rng(seed: number) {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** Türkiye saatine göre günlük oyuncu döngüsü: sabah dip, akşam 20:00 civarı zirve. */
-function dailyCycle(date: Date) {
-  const h = (date.getUTCHours() + 3 + date.getUTCMinutes() / 60) % 24
-  const wave = Math.cos(((h - 20) / 24) * Math.PI * 2)
-  const day = date.getUTCDay()
-  const weekend = day === 0 || day === 6 ? 0.12 : 0
-  return 1 + wave * 0.32 + weekend
-}
-
-/**
- * Bir oyun için 30 günlük, saatlik çözünürlüklü sentetik geçmiş üretir.
- * Son nokta oyunun mevcut oyuncu sayısına eşitlenir; böylece grafik ve KPI'lar tutarlı kalır.
- */
-export function generateHistory(game: Game, now = Date.now()): HistoryPoint[] {
-  const hours = 30 * 24
-  const trend = trendByUniverse.get(game.universeId) ?? 0
-  const rand = rng(game.universeId % 2147483647)
-  const raw: number[] = []
-  let noise = 0
-  const nowHour = Math.floor(now / 3_600_000) * 3_600_000
-  for (let i = hours; i >= 0; i--) {
-    const t = nowHour - i * 3_600_000
-    const progress = 1 - i / hours
-    const base = 1 - trend + trend * progress * 1.0
-    noise = noise * 0.85 + (rand() - 0.5) * 0.06
-    // Ara sıra güncelleme günü sıçraması
-    const spike = rand() > 0.995 ? 0.35 : 0
-    raw.push(Math.max(0.05, base * dailyCycle(new Date(t)) * (1 + noise + spike)))
-  }
-  const scale = game.playing / raw[raw.length - 1]
-  return raw.map((v, idx) => ({
-    t: nowHour - (hours - idx) * 3_600_000,
-    playing: Math.round(v * scale),
-  }))
-}

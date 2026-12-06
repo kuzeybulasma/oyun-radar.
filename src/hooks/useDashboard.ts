@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_WATCHLIST } from '../data/mockGames'
-import { change24h, getHistory, loadGames, tickMockPlayers, type DataMode } from '../services/gameApi'
-import type { Game, HistoryPoint } from '../types/game'
+import { KEYS, readStore, writeStore } from '../lib/storage'
+import {
+  change24h,
+  detectProxy,
+  getHistory,
+  loadGames,
+  loadGems,
+  loadStudio,
+  tickMockPlayers,
+  type DataMode,
+} from '../services/multiPlatformApi'
+import type { Game, HistoryPoint, StudioGame } from '../types/game'
 
-const WATCH_KEY = 'oyunradar:izleme-listesi'
-const MODE_KEY = 'oyunradar:veri-modu'
-
-function readStore<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
-  } catch {
-    return fallback
-  }
-}
-function writeStore(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    /* depolama kapalı: oturum boyunca bellekte kalır */
-  }
-}
+const DEFAULT_WATCHLIST = [
+  'roblox:7436755782',
+  'steam:730',
+  'roblox:994732206',
+  'steam:570',
+  'roblox:7326934954',
+  'steam:252490',
+  'roblox:5203828273',
+  'steam:1086940',
+]
 
 export interface GameWithStats extends Game {
   history: HistoryPoint[]
@@ -33,16 +34,37 @@ export function withStats(g: Game): GameWithStats {
   return { ...g, history: points, recorded, change: change24h(points) }
 }
 
-export function useDashboard() {
-  const [mode, setModeState] = useState<DataMode>(() => readStore<DataMode>(MODE_KEY, 'ornek'))
-  const [watchIds, setWatchIds] = useState<number[]>(() => readStore<number[]>(WATCH_KEY, DEFAULT_WATCHLIST))
+/** Eski sürümün sayısal Roblox kimliklerini yeni biçime taşır */
+function initialWatchlist(): string[] {
+  const current = readStore<string[] | null>(KEYS.watchlist, null)
+  if (current) return current
+  const legacy = readStore<number[] | null>(KEYS.legacyWatchlist, null)
+  if (legacy?.length) {
+    const migrated = [...new Set([...legacy.map((n) => `roblox:${n}`), ...DEFAULT_WATCHLIST])]
+    writeStore(KEYS.watchlist, migrated)
+    return migrated
+  }
+  return DEFAULT_WATCHLIST
+}
+
+export function useDashboard(studioList: StudioGame[]) {
+  const [mode, setModeState] = useState<DataMode>(() => readStore<DataMode>(KEYS.mode, 'oto'))
+  const [watchIds, setWatchIds] = useState<string[]>(initialWatchlist)
   const [games, setGames] = useState<Game[]>([])
+  const [gems, setGems] = useState<Game[]>([])
+  const [studio, setStudio] = useState<Game[]>([])
   const [loading, setLoading] = useState(true)
+  const [gemsLoading, setGemsLoading] = useState(true)
+  const [live, setLive] = useState(false)
+  const [proxy, setProxy] = useState<boolean | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const [usedMode, setUsedMode] = useState<DataMode>('ornek')
-  const [updatedAt, setUpdatedAt] = useState<number>(Date.now())
+  const [updatedAt, setUpdatedAt] = useState(Date.now())
   const reqId = useRef(0)
   const hasData = useRef(false)
+
+  useEffect(() => {
+    void detectProxy().then(setProxy)
+  }, [])
 
   const refresh = useCallback(
     async (silent = false) => {
@@ -51,56 +73,98 @@ export function useDashboard() {
       const res = await loadGames(watchIds, mode)
       if (id !== reqId.current) return
       setGames(res.data)
-      hasData.current = true
-      setUsedMode(res.usedMode)
+      setLive(res.live)
       setError(res.error)
       setUpdatedAt(Date.now())
       setLoading(false)
+      hasData.current = true
     },
     [watchIds, mode],
   )
 
   useEffect(() => {
-    // İlk yüklemede iskelet gösterilir; sonraki liste değişikliklerinde mevcut kartlar yerinde kalır
+    // İlk yüklemede iskelet; sonraki liste değişikliklerinde kartlar yerinde kalır
     void refresh(hasData.current)
   }, [refresh])
 
-  // Otomatik yenileme: örnek modda 5 sn'de bir küçük dalgalanma, canlı modda 60 sn'de bir API
+  const refreshGems = useCallback(
+    async (silent = false) => {
+      if (!silent) setGemsLoading(true)
+      const res = await loadGems(mode)
+      setGems(res.data)
+      setGemsLoading(false)
+    },
+    [mode],
+  )
   useEffect(() => {
-    // Canlı mod başarısız olduysa API'yi yormamak için 30 sn'de bir yeniden denenir
-    const interval = mode === 'canli' ? (usedMode === 'canli' ? 60_000 : 30_000) : 5_000
+    void refreshGems(false)
+  }, [refreshGems])
+
+  useEffect(() => {
+    let cancelled = false
+    void loadStudio(studioList, mode).then((res) => {
+      if (!cancelled) setStudio(res.data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [studioList, mode])
+
+  // Otomatik yenileme: örnek veride 5 sn'de bir küçük dalgalanma, canlıda 60 sn'de bir API çağrısı
+  useEffect(() => {
+    const interval = live ? 60_000 : mode === 'canli' ? 30_000 : 5_000
     const timer = setInterval(() => {
       if (document.hidden) return
-      if (usedMode === 'ornek') tickMockPlayers()
+      if (!live) tickMockPlayers()
       void refresh(true)
+      void refreshGems(true)
     }, interval)
     return () => clearInterval(timer)
-  }, [mode, usedMode, refresh])
+  }, [live, mode, refresh, refreshGems])
 
   const setMode = useCallback((m: DataMode) => {
     hasData.current = false
     setModeState(m)
-    writeStore(MODE_KEY, m)
+    writeStore(KEYS.mode, m)
+    if (m !== 'ornek') void detectProxy(true).then(setProxy)
   }, [])
 
-  const follow = useCallback((universeId: number) => {
+  const follow = useCallback((id: string) => {
     setWatchIds((ids) => {
-      if (ids.includes(universeId)) return ids
-      const next = [universeId, ...ids]
-      writeStore(WATCH_KEY, next)
+      if (ids.includes(id)) return ids
+      const next = [id, ...ids]
+      writeStore(KEYS.watchlist, next)
       return next
     })
   }, [])
 
-  const unfollow = useCallback((universeId: number) => {
+  const unfollow = useCallback((id: string) => {
     setWatchIds((ids) => {
-      const next = ids.filter((i) => i !== universeId)
-      writeStore(WATCH_KEY, next)
+      const next = ids.filter((i) => i !== id)
+      writeStore(KEYS.watchlist, next)
       return next
     })
   }, [])
 
   const stats = useMemo(() => games.map(withStats), [games])
+  const gemStats = useMemo(() => gems.map(withStats), [gems])
+  const studioStats = useMemo(() => studio.map(withStats), [studio])
 
-  return { mode, setMode, usedMode, error, loading, games: stats, watchIds, follow, unfollow, refresh, updatedAt }
+  return {
+    mode,
+    setMode,
+    live,
+    proxy,
+    error,
+    loading,
+    gemsLoading,
+    updatedAt,
+    games: stats,
+    gems: gemStats,
+    studio: studioStats,
+    watchIds,
+    follow,
+    unfollow,
+    refresh,
+  }
 }

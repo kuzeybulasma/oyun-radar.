@@ -1,19 +1,8 @@
-/** Desteklenen platformlar. Yeni platform eklemek için buraya ekleyip services/providers altında sağlayıcı yazmak yeterli. */
-export type PlatformId = 'roblox' | 'steam' | 'fortnite'
+/** Desteklenen platformlar. Yeni platform: buraya ekle, services/multiPlatformApi.ts içinde sağlayıcısını yaz. */
+export type PlatformId = 'roblox' | 'steam'
 
-export type Genre =
-  | 'Simülasyon'
-  | 'Macera'
-  | 'Rol Yapma'
-  | 'Evcil Hayvan'
-  | 'Moda'
-  | 'Gizem'
-  | 'Parkur'
-  | 'Korku'
-  | 'Hayatta Kalma'
-  | 'Aksiyon'
-  | 'Nişancı'
-  | 'Diğer'
+/** mock: örnek set · live: canlı API · studio: kullanıcının kendi stüdyo oyunu */
+export type DataSource = 'mock' | 'live' | 'studio'
 
 export type CoverTheme =
   | 'garden'
@@ -28,32 +17,55 @@ export type CoverTheme =
   | 'forest'
   | 'heist'
   | 'arena'
+  | 'boat'
+  | 'pizza'
+  | 'storm'
+  | 'shooter'
+  | 'strategy'
+  | 'rpg'
+  | 'sandbox'
+  | 'space'
+  | 'farm'
+  | 'hero'
   | 'generic'
 
+/**
+ * Platformdan bağımsız oyun modeli.
+ * id biçimi: `roblox:<universeId>`, `roblox:p<placeId>` (henüz universe'e çözülmemiş),
+ * `steam:<appId>`, `studio:<uuid>`.
+ */
 export interface Game {
-  /** Uygulama içi benzersiz anahtar: `${platform}-${universeId}` */
   id: string
   platform: PlatformId
-  universeId: number
-  rootPlaceId: number
+  /** Roblox universeId ya da Steam appId (bilinmiyorsa 0) */
+  externalId: number
+  /** Roblox root Place ID */
+  placeId?: number
   name: string
   creator: string
   creatorVerified: boolean
-  genre: Genre
+  genre: string
   description: string
   playing: number
-  visits: number
-  favorites: number
+  /** Roblox: toplam ziyaret · Steam: toplam inceleme */
+  reach: number
   upVotes: number
   downVotes: number
-  maxPlayers: number
-  created: string
-  updated: string
-  /** Canlı API'den gelen ikon adresi. Yoksa uygulama özgün SVG kapak çizer. */
+  favorites?: number
+  maxPlayers?: number
+  created?: string
+  /** Steam mağazasının biçimlendirilmiş çıkış tarihi */
+  releaseText?: string
+  updated?: string
+  price?: string
+  metacritic?: number
   iconUrl?: string
   cover: CoverTheme
-  /** Verinin kaynağı: örnek set mi, canlı API mi */
-  source: 'mock' | 'live'
+  source: DataSource
+  /** Son 30 gündeki genel eğilim (-0.4 … +0.6); sentetik geçmiş için */
+  trendHint?: number
+  /** Oyunu açan bağlantı */
+  url: string
 }
 
 export interface HistoryPoint {
@@ -63,25 +75,65 @@ export interface HistoryPoint {
 }
 
 export type RangeKey = '24s' | '7g' | '30g'
-
 export type SortKey = 'populer' | 'yukselen' | 'begeni'
+export type ViewTab = 'tumu' | 'roblox' | 'steam' | 'studyo' | 'cevherler'
 
 export interface SearchSuggestion {
-  universeId: number
-  rootPlaceId: number
+  id: string
+  platform: PlatformId
+  externalId: number
   name: string
   creator: string
-  playing: number
+  playing?: number
   iconUrl?: string
   cover: CoverTheme
-  source: 'mock' | 'live'
 }
 
-/** Her platform sağlayıcısının uyması gereken sözleşme. */
 export interface GameProvider {
   platform: PlatformId
   label: string
-  getGames(universeIds: number[]): Promise<Game[]>
+  /** ids: Roblox için `roblox:` önekli kimlikler, Steam için `steam:` önekli */
+  getGames(ids: string[]): Promise<Game[]>
   search(query: string): Promise<SearchSuggestion[]>
-  resolvePlaceId(placeId: number): Promise<number | null>
+}
+
+/* ---------- Hidden Gems ---------- */
+
+export type GemTag = 'Oynanış Odaklı' | '3D Simülasyon' | 'Kısa Oturumluk' | 'Aksiyon / Macera' | 'Gizli Kalmış Efsane'
+
+export interface HiddenGem {
+  placeId: number
+  name: string
+  creator: string
+  genre: string
+  cover: CoverTheme
+  playing: number
+  visits: number
+  likeRatio: number
+  tags: GemTag[]
+  badges: string[]
+  why: string
+  trendHint: number
+}
+
+/* ---------- Benim Stüdyom ---------- */
+
+export type StudioStatus = 'yayinda' | 'beta' | 'gelistirme'
+
+export interface StudioGame {
+  id: string
+  name: string
+  placeId?: number
+  universeId?: number
+  genre: string
+  /** data: URI (yüklenen görsel) ya da https adresi */
+  thumb?: string
+  playing: number
+  visits: number
+  /** 0–100 */
+  likeRatio: number
+  maxPlayers: number
+  updated: string
+  status: StudioStatus
+  description: string
 }
