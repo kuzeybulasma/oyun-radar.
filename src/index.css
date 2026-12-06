@@ -1,0 +1,100 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-space: #09090b;
+  --color-cyber: #8b5cf6;
+  --color-neon: #06b6d4;
+  --color-emerald-live: #10b981;
+}
+
+html {
+  color-scheme: dark;
+  background: #09090b;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: 'Sora', var(--font-sans);
+}
+
+::selection {
+  background: rgba(139, 92, 246, 0.45);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid #8b5cf6;
+    outline-offset: 2px;
+  }
+}
+
+/* İskelet yükleyici parıltısı */
+.shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), rgba(139, 92, 246, 0.12), transparent);
+  animation: shimmer 1.6s infinite;
+}
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Arka plan bulutlarının yavaş süzülmesi */
+.blob {
+  animation: drift 18s ease-in-out infinite alternate;
+}
+.blob-2 {
+  animation-duration: 22s;
+  animation-delay: -6s;
+}
+.blob-3 {
+  animation-duration: 26s;
+  animation-delay: -12s;
+}
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(60px, 40px, 0) scale(1.15);
+  }
+}
+
+/* Recharts odak çerçevesini kaldır */
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
+
+select option {
+  background: #09090b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
