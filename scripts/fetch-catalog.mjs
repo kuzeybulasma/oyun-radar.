@@ -37,6 +37,10 @@ const TARGET = Math.max(100, Number(opt('target', 5000)))
 const ONLY_STEAM = args.has('--steam') && !args.has('--roblox')
 const ONLY_ROBLOX = args.has('--roblox') && !args.has('--steam')
 const WITH_CCU = !args.has('--no-ccu')
+/** Süre bütçeleri (dakika): GitHub Actions'ın iş süresi sınırına takılmamak için */
+const ROBLOX_MINUTES = Number(opt('roblox-minutes', 45))
+const STEAM_CCU_MINUTES = Number(opt('ccu-minutes', 15))
+const deadline = (min) => Date.now() + min * 60_000
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...m) => console.log(new Date().toISOString().slice(11, 19), ...m)
@@ -56,10 +60,16 @@ async function getJson(url, { tries = 5, timeout = 30000 } = {}) {
         continue
       }
       if (!res.ok) throw new Error(`${res.status} ${url}`)
-      return await res.json()
+      const text = await res.text()
+      try {
+        return JSON.parse(text)
+      } catch {
+        // Sunucu bazen JSON yerine hata metni döndürüyor ("Connection failed" vb.): yeniden dene
+        throw new Error(`JSON değil: ${text.slice(0, 60).replace(/\s+/g, ' ')} (${url})`)
+      }
     } catch (e) {
       lastErr = e
-      if (String(e.message).startsWith('4')) throw e
+      if (/^4\d\d /.test(String(e.message))) throw e
       await sleep(1000 * 2 ** i)
     } finally {
       clearTimeout(timer)
@@ -120,7 +130,7 @@ const ROBLOX_KEYWORDS = [
   'gym', 'lifting', 'strongman', 'race clicker', 'merge', 'evolution', 'blade', 'gun', 'combat', 'pvp',
 ]
 
-async function robloxCandidates(target) {
+async function robloxCandidates(target, until) {
   const found = new Map(await readCache('roblox-candidates.json', []))
   const add = (games) => {
     for (const g of games ?? []) {
@@ -168,10 +178,15 @@ async function robloxCandidates(target) {
   // 2) Anahtar kelime aramaları
   for (const kw of ROBLOX_KEYWORDS) {
     if (found.size >= goal) break
+    if (Date.now() > until) {
+      log('Roblox: arama için ayrılan süre doldu')
+      break
+    }
     let token = ''
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < 2; page++) {
       const res = await getJson(
         `https://apis.roblox.com/search-api/omni-search?searchQuery=${encodeURIComponent(kw)}&sessionId=${session}&pageType=all${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`,
+        { tries: 2, timeout: 15000 },
       ).catch(() => null)
       if (!res) break
       for (const group of res.searchResults ?? []) {
@@ -208,16 +223,10 @@ const robloxGenre = (...labels) => {
   return 'Diğer'
 }
 
-async function fetchRoblox(target) {
-  log(`Roblox: en az ${target} oyun hedefleniyor`)
-  const candidates = await robloxCandidates(target)
-  const ids = [...candidates.keys()]
-  log(`Roblox: ${ids.length} aday için ayrıntılar indiriliyor`)
-
-  const details = new Map()
-  const votes = new Map()
-  const icons = new Map()
-  const parts = chunk(ids, 50)
+/** Ayrıntı, oy ve ikonları 50'lik gruplar halinde indirir; zaten olanları atlar */
+async function robloxDetails(ids, store) {
+  const todo = ids.filter((id) => !store.details.has(id))
+  const parts = chunk(todo, 50)
   await pool(parts, 3, async (part, i) => {
     const q = part.join(',')
     const [g, v, t] = await Promise.all([
@@ -225,13 +234,68 @@ async function fetchRoblox(target) {
       getJson(`https://games.roblox.com/v1/games/votes?universeIds=${q}`).catch(() => ({ data: [] })),
       getJson(`https://thumbnails.roblox.com/v1/games/icons?universeIds=${q}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`).catch(() => ({ data: [] })),
     ])
-    for (const x of g.data ?? []) details.set(x.id, x)
-    for (const x of v.data ?? []) votes.set(x.id, x)
-    for (const x of t.data ?? []) if (x.imageUrl) icons.set(x.targetId, x.imageUrl)
-    if (i % 10 === 0) log(`Roblox ayrıntı: ${Math.min((i + 1) * 50, ids.length)}/${ids.length}`)
+    for (const x of g.data ?? []) store.details.set(x.id, x)
+    for (const x of v.data ?? []) store.votes.set(x.id, x)
+    for (const x of t.data ?? []) if (x.imageUrl) store.icons.set(x.targetId, x.imageUrl)
+    if (i % 10 === 0) log(`Roblox ayrıntı: ${Math.min((i + 1) * 50, todo.length)}/${todo.length}`)
     await sleep(200)
   })
+}
 
+/** Bir yapımcının (grup ya da kullanıcı) herkese açık oyunları */
+async function creatorGames(creator) {
+  const base = creator.type === 'Group' ? `https://games.roblox.com/v2/groups/${creator.id}` : `https://games.roblox.com/v2/users/${creator.id}`
+  const urls = [`${base}/games?accessFilter=Public&limit=50&sortOrder=Desc`]
+  if (creator.type === 'Group') urls.push(`${base}/gamesV2?accessFilter=1&limit=50&sortOrder=Desc`)
+  for (const url of urls) {
+    const res = await getJson(url, { tries: 2, timeout: 15000 }).catch(() => null)
+    if (res?.data) return res.data
+  }
+  return []
+}
+
+async function fetchRoblox(target) {
+  log(`Roblox: en az ${target} oyun hedefleniyor (en fazla ${ROBLOX_MINUTES} dk)`)
+  const until = deadline(ROBLOX_MINUTES)
+  // Süreyi bölüştür: keşif + arama en fazla %35, kalan yapımcı genişletmesine
+  const candidates = await robloxCandidates(target, Date.now() + ROBLOX_MINUTES * 0.35 * 60_000)
+  const store = { details: new Map(), votes: new Map(), icons: new Map() }
+  log(`Roblox: ${candidates.size} aday için ayrıntılar indiriliyor`)
+  await robloxDetails([...candidates.keys()], store)
+
+  // Yapımcı genişletmesi: bulunan oyunların stüdyolarının diğer oyunları
+  const expanded = new Set(await readCache('roblox-creators.json', []))
+  const good = () => [...store.details.values()].filter((d) => (d.visits ?? 0) >= 1000).length
+  for (let round = 0; round < 4 && good() < target * 1.1 && Date.now() < until; round++) {
+    const creators = new Map()
+    for (const d of store.details.values()) {
+      const c = d.creator
+      if (!c?.id || !c.type) continue
+      const key = `${c.type}:${c.id}`
+      if (!expanded.has(key)) creators.set(key, c)
+    }
+    if (!creators.size) break
+    log(`Roblox genişletme ${round + 1}: ${creators.size} yapımcının oyunları taranıyor (şu an ${good()} nitelikli oyun)`)
+    const before = candidates.size
+    let done = 0
+    await pool([...creators], 6, async ([key, c]) => {
+      if (Date.now() > until) return
+      for (const g of await creatorGames(c)) {
+        const id = g.id
+        if (typeof id === 'number' && !candidates.has(id) && (g.placeVisits ?? 1000) >= 1000) candidates.set(id, { placeId: g.rootPlace?.id ?? 0, name: g.name ?? '' })
+      }
+      expanded.add(key)
+      if (++done % 250 === 0) log(`Roblox genişletme: ${done}/${creators.size} yapımcı · ${candidates.size} aday`)
+    })
+    await writeCache('roblox-candidates.json', [...candidates])
+    await writeCache('roblox-creators.json', [...expanded])
+    log(`Roblox genişletme ${round + 1}: ${candidates.size - before} yeni aday`)
+    if (candidates.size === before) break
+    await robloxDetails([...candidates.keys()], store)
+  }
+
+  const { details, votes, icons } = store
+  const ids = [...candidates.keys()]
   const games = []
   for (const id of ids) {
     const d = details.get(id)
@@ -287,12 +351,22 @@ async function fetchSteam(target) {
   log(`Steam: en az ${target} oyun hedefleniyor`)
   const pages = await readCache('steamspy-pages.json', [])
   const apps = new Map(pages.flatMap((p) => Object.entries(p)))
-  for (let page = pages.length; apps.size < target * 1.15 && page < 30; page++) {
+  let failures = 0
+  for (let page = pages.length; apps.size < target * 1.15 && page < 30 && failures < 3; page++) {
     if (page > 0) {
       log('Steam: SteamSpy hız sınırı için 61 sn bekleniyor…')
       await sleep(61000)
     }
-    const res = await getJson(`https://steamspy.com/api.php?request=all&page=${page}`, { timeout: 120000 })
+    const res = await getJson(`https://steamspy.com/api.php?request=all&page=${page}`, { tries: 4, timeout: 120000 }).catch((e) => {
+      log(`Steam: SteamSpy sayfa ${page} alınamadı (${e.message})`)
+      return null
+    })
+    if (!res) {
+      failures++
+      pages.push({}) // sayfa numarasını koru
+      continue
+    }
+    failures = 0
     const n = Object.keys(res).length
     if (!n) break
     pages.push(res)
@@ -316,11 +390,20 @@ async function fetchSteam(target) {
     await writeCache('steamspy-genres.json', [...genreOf])
   }
 
+  // SteamSpy yetmezse Steam mağaza aramasıyla (en çok incelenen oyunlar) tamamla
+  if (apps.size < target * 1.05) {
+    log(`Steam: SteamSpy ${apps.size} oyun verdi; mağaza aramasıyla tamamlanıyor`)
+    for (const a of await steamStoreSearch(Math.ceil(target * 1.1), apps)) apps.set(String(a.appid), a)
+    log(`Steam: mağaza aramasıyla toplam ${apps.size} oyun`)
+  }
+
   const list = [...apps.values()].filter((a) => a && a.appid && a.name)
   let ccu = new Map()
   if (WITH_CCU) {
-    log(`Steam: ${list.length} oyunun anlık oyuncu sayısı sorgulanıyor`)
+    log(`Steam: ${list.length} oyunun anlık oyuncu sayısı sorgulanıyor (en fazla ${STEAM_CCU_MINUTES} dk)`)
+    const until = deadline(STEAM_CCU_MINUTES)
     const res = await pool(list, 8, async (a, i) => {
+      if (Date.now() > until) return [a.appid, undefined]
       const r = await getJson(`https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${a.appid}`, { tries: 2, timeout: 15000 }).catch(() => null)
       if (i % 500 === 0) log(`Steam anlık oyuncu: ${i}/${list.length}`)
       return [a.appid, r?.response?.player_count]
@@ -350,6 +433,40 @@ async function fetchSteam(target) {
   return games
 }
 
+const decode = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<[^>]+>/g, '').trim()
+
+/** Steam mağaza araması (oyunlar, en çok incelenen önce); SteamSpy biçiminde kayıt döndürür */
+async function steamStoreSearch(goal, known) {
+  const out = []
+  for (let start = 0; known.size + out.length < goal && start < 15000; start += 100) {
+    const res = await getJson(
+      `https://store.steampowered.com/search/results/?query=&start=${start}&count=100&sort_by=Reviews_DESC&category1=998&infinite=1&cc=us&l=english`,
+      { tries: 3 },
+    ).catch((e) => {
+      log(`Steam mağaza araması ${start}: ${e.message}`)
+      return null
+    })
+    const html = res?.results_html
+    if (!html) break
+    const rows = html.split(/<a\s/).slice(1)
+    for (const row of rows) {
+      const id = Number(row.match(/data-ds-appid="(\d+)"/)?.[1])
+      const name = row.match(/<span class="title">([\s\S]*?)<\/span>/)?.[1]
+      if (!id || !name || known.has(String(id))) continue
+      const tip = decode(row.match(/data-tooltip-html="([^"]*)"/)?.[1] ?? '')
+      const m = tip.match(/(\d+)% of the ([\d,]+) user reviews/)
+      const total = m ? Number(m[2].replace(/,/g, '')) : 0
+      const positive = m ? Math.round((total * Number(m[1])) / 100) : 0
+      const priceRaw = row.match(/discount_final_price[^>]*>([^<]*)</)?.[1]?.trim() ?? ''
+      const cents = /free/i.test(priceRaw) || !priceRaw ? 0 : Math.round(Number(priceRaw.replace(/[^\d.]/g, '')) * 100) || 0
+      out.push({ appid: id, name: decode(name), developer: '', positive, negative: total - positive, price: String(cents), ccu: 0 })
+    }
+    if (start % 1000 === 0) log(`Steam mağaza araması: ${start + 100} satır tarandı, ${out.length} yeni oyun`)
+    await sleep(800)
+  }
+  return out
+}
+
 /* ====================================================================== */
 
 async function writeJsonLines(file, rows) {
@@ -362,20 +479,33 @@ async function main() {
   const meta = await readCache('../../public/data/catalog-meta.json', {})
   const started = Date.now()
 
+  let failed = 0
+  // Bir platform hata verirse diğerinin sonucu kaybolmasın
   if (!ONLY_STEAM) {
-    const roblox = await fetchRoblox(TARGET)
-    if (roblox.length) {
-      await writeJsonLines(`${OUT_DIR}roblox-catalog.json`, roblox)
-      meta.roblox = { count: roblox.length, generatedAt: new Date().toISOString() }
+    try {
+      const roblox = await fetchRoblox(TARGET)
+      if (roblox.length) {
+        await writeJsonLines(`${OUT_DIR}roblox-catalog.json`, roblox)
+        meta.roblox = { count: roblox.length, generatedAt: new Date().toISOString() }
+      }
+    } catch (e) {
+      failed++
+      console.error('Roblox katalogu indirilemedi:', e)
     }
   }
   if (!ONLY_ROBLOX) {
-    const steam = await fetchSteam(TARGET)
-    if (steam.length) {
-      await writeJsonLines(`${OUT_DIR}steam-catalog.json`, steam)
-      meta.steam = { count: steam.length, generatedAt: new Date().toISOString(), ccu: WITH_CCU ? 'anlık' : 'dünkü zirve (SteamSpy)' }
+    try {
+      const steam = await fetchSteam(TARGET)
+      if (steam.length) {
+        await writeJsonLines(`${OUT_DIR}steam-catalog.json`, steam)
+        meta.steam = { count: steam.length, generatedAt: new Date().toISOString(), ccu: WITH_CCU ? 'anlık' : 'dünkü zirve (SteamSpy)' }
+      }
+    } catch (e) {
+      failed++
+      console.error('Steam katalogu indirilemedi:', e)
     }
   }
+  if (failed === 2 || (failed && (ONLY_STEAM || ONLY_ROBLOX))) process.exitCode = 1
   await writeFile(`${OUT_DIR}catalog-meta.json`, `${JSON.stringify(meta, null, 2)}\n`)
   log(`Bitti: ${Math.round((Date.now() - started) / 1000)} sn · Roblox ${meta.roblox?.count ?? 0} · Steam ${meta.steam?.count ?? 0}`)
 }

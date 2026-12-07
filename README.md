@@ -54,7 +54,7 @@ sekmelerindeki **Tüm oyunlar** listesi, arama ve Hidden Gems bu veriyle besleni
 
 **Otomatik (önerilen):** `.github/workflows/katalog.yml` her gün 03:17 UTC'de ve elle (Actions → *Katalog ve site* →
 *Run workflow*) çalışır: katalogu indirir, `public/data`'yı main'e kaydeder, siteyi derleyip `gh-pages` dalına yayınlar.
-İlk çalıştırma ~20-30 dakika sürer (SteamSpy dakikada bir sayfaya izin verir; 5000+ Steam oyununun anlık oyuncu sayısı tek tek sorgulanır).
+İlk çalıştırma ~1-1,5 saat sürer (Roblox keşfi ve yapımcı taraması, SteamSpy dakikada bir sayfa, 5000+ anlık oyuncu sorgusu); sonrakiler önbellek sayesinde daha kısadır. Bir platform hata verse bile diğerinin verisi kaydedilir.
 
 **Elle:**
 
